@@ -853,3 +853,109 @@ print(
 
 table2_obesity
 table2_diabetes
+
+# ===== ADDENDUM: p-for-trend + GAM for Tables 2A/2B =====
+library(mgcv); library(ggplot2)
+
+fmt_p <- function(p) ifelse(p < 0.001, "<0.001", sprintf("%.3f", p))
+
+## 1. P-for-trend: ordered category number (1..k) entered as one numeric term
+trend_p <- function(dat, outcome, covariates) {
+  s <- make_analysis_sample(dat, outcome, covariates)
+  s$exposure_num <- as.numeric(s$exposure)
+  vary <- covariates[vapply(s[covariates], function(x) length(unique(x)) > 1, logical(1))]
+  m <- glm(reformulate(c("exposure_num", vary), response = outcome),
+           data = s, family = binomial())
+  summary(m)$coefficients["exposure_num", "Pr(>|z|)"]
+}
+
+model_sets <- c(main_model_sets, list(Model4 = sleep_covariates))
+
+trend_tbl <- do.call(rbind, lapply(names(datasets), function(d) {
+  do.call(rbind, lapply(names(outcomes), function(o) {
+    p <- vapply(model_sets, function(cv) fmt_p(trend_p(datasets[[d]]$dat, o, cv)), character(1))
+    data.frame(section = datasets[[d]]$section, outcome = outcomes[[o]],
+               t(p), row.names = NULL)
+  }))
+}))
+print(trend_tbl)
+
+add_trend_rows <- function(display, outcome_label) {
+  tr <- trend_tbl[trend_tbl$outcome == outcome_label, ]
+  do.call(rbind, lapply(unique(display$section), function(s) {
+    d <- display[display$section == s, ]
+    row <- d[1, , drop = FALSE]
+    row[1, setdiff(names(row), "section")] <- ""
+    row$category <- "P for trend"
+    r <- tr[tr$section == s, ]
+    for (m in c("Crude", "Model1", "Model2", "Model3", "Model4")) row[[m]] <- r[[m]]
+    rbind(d, row)
+  }))
+}
+
+obesity_display2  <- add_trend_rows(make_display_data(analyses, "Obesity"),  "Obesity")
+diabetes_display2 <- add_trend_rows(make_display_data(analyses, "Diabetes"), "Diabetes")
+
+## 2. GAM: Model 3 covariates, continuous outdoor MSI (per SD), outcome-specific sample
+run_gam <- function(dat, outcome, label) {
+  covs <- environmental_covariates
+  s <- dat[complete.cases(dat[, c(outcome, "ms_gr_longest", covs)]), ]
+  s$msi_z <- as.numeric(scale(s$ms_gr_longest))
+  vary <- covs[vapply(s[covs], function(x) length(unique(x)) > 1, logical(1))]
+  g <- gam(reformulate(c("s(msi_z)", vary), response = outcome), data = s,
+           family = binomial(), method = "REML")
+  l <- gam(reformulate(c("msi_z", vary), response = outcome), data = s,
+           family = binomial(), method = "REML")
+  sg <- summary(g)
+  cf <- summary(l)$p.table["msi_z", ]
+  p_nl <- anova(l, g, test = "Chisq")[2, "Pr(>Chi)"]
+  
+  tp <- predict(g, type = "terms", terms = "s(msi_z)", se.fit = TRUE)
+  d <- data.frame(msi = s$ms_gr_longest, fit = tp$fit[, 1], se = tp$se.fit[, 1])
+  d <- d[order(d$msi), ]
+  ref <- d$fit[which.min(abs(d$msi - median(d$msi)))]
+  d$or <- exp(d$fit - ref); d$lo <- exp(d$fit - ref - 1.96 * d$se); d$hi <- exp(d$fit - ref + 1.96 * d$se)
+  
+  fig <- ggplot(d, aes(msi, or)) +
+    geom_ribbon(aes(ymin = lo, ymax = hi), fill = "grey80") +
+    geom_line() + geom_hline(yintercept = 1, linetype = "dashed") +
+    geom_rug(data = s, aes(x = ms_gr_longest), inherit.aes = FALSE, alpha = 0.2) +
+    scale_y_log10() +
+    labs(x = "Outdoor ALAN (green-red MSI, longest residence)",
+         y = "Odds ratio vs. median (log scale)", title = label) +
+    theme_bw(base_size = 10)
+  file <- file.path("output", paste0("gam_", tolower(label), ".png"))
+  ggsave(file, fig, width = 6, height = 4, dpi = 300)
+  
+  list(n = nrow(s), file = file,
+       text = sprintf("%s (N=%d): per-SD OR %.2f (95%% CI %.2f-%.2f), p=%s; smooth term edf=%.2f, p=%s; GAM vs linear p=%s.",
+                      label, nrow(s), exp(cf[1]), exp(cf[1] - 1.96 * cf[2]), exp(cf[1] + 1.96 * cf[2]),
+                      fmt_p(cf[4]), sg$s.table[1, "edf"], fmt_p(sg$s.table[1, "p-value"]), fmt_p(p_nl)))
+}
+
+gam_ob <- run_gam(outdoor_model_dat, "obesity_status",  "Obesity")
+gam_db <- run_gam(outdoor_model_dat, "diabetes_binary", "Diabetes")
+
+## 3. Word document
+explain <- paste(
+  "P for trend: the ordered ALAN category (1 to k) was entered as one numeric term, testing a",
+  "linear change in log-odds across categories (added because GAM showed no evidence of non-linearity).",
+  "For indoor ALAN, categories are assumed equally spaced.",
+  "GAM: a generalised additive model with a smooth term for continuous outdoor ALAN (green-red MSI,",
+  "longest residence, standardised), adjusted for Model 3 covariates, checks whether the linear",
+  "assumption holds (Figures 1-2). Estimates: ", gam_ob$text, " ", gam_db$text)
+
+doc <- officer::read_docx()
+doc <- officer::body_set_default_section(doc, landscape_section)
+doc <- officer::body_add_par(doc, "Table 2A. Associations of indoor and outdoor ALAN with obesity", style = "Normal")
+doc <- flextable::body_add_flextable(doc, make_word_table(obesity_display2, "Obesity"))
+doc <- officer::body_add_par(doc, explain, style = "Normal")
+doc <- officer::body_add_break(doc)
+doc <- officer::body_add_par(doc, "Table 2B. Associations of indoor and outdoor ALAN with diabetes", style = "Normal")
+doc <- flextable::body_add_flextable(doc, make_word_table(diabetes_display2, "Diabetes"))
+doc <- officer::body_add_break(doc)
+doc <- officer::body_add_par(doc, "Figure 1. GAM, outdoor ALAN and obesity (Model 3).", style = "Normal")
+doc <- officer::body_add_img(doc, gam_ob$file, width = 6, height = 4)
+doc <- officer::body_add_par(doc, "Figure 2. GAM, outdoor ALAN and diabetes (Model 3).", style = "Normal")
+doc <- officer::body_add_img(doc, gam_db$file, width = 6, height = 4)
+print(doc, target = "output/Table2_ALAN_with_trend_and_GAM.docx")
