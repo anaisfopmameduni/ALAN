@@ -861,20 +861,24 @@ fmt_p <- function(p) ifelse(p < 0.001, "<0.001", sprintf("%.3f", p))
 
 ## 1. P-for-trend: ordered category number (1..k) entered as one numeric term
 trend_p <- function(dat, outcome, covariates) {
-  s <- make_analysis_sample(dat, outcome, covariates)
+  # Same shared sample as Models 1-3 in the table
+  s <- make_analysis_sample(dat, outcome, environmental_covariates)
   s$exposure_num <- as.numeric(s$exposure)
-  vary <- covariates[vapply(s[covariates], function(x) length(unique(x)) > 1, logical(1))]
+  vary <- covariates[vapply(s[covariates],
+                            function(x) length(unique(x)) > 1, logical(1))]
   m <- glm(reformulate(c("exposure_num", vary), response = outcome),
            data = s, family = binomial())
   summary(m)$coefficients["exposure_num", "Pr(>|z|)"]
 }
 
-model_sets <- c(main_model_sets, list(Model4 = sleep_covariates))
+model_sets <- main_model_sets   # Model1, Model2, Model3
 
-trend_tbl <- do.call(rbind, lapply(names(datasets), function(d) {
+trend_tbl <- do.call(rbind, lapply(names(data_sets), function(d) {
   do.call(rbind, lapply(names(outcomes), function(o) {
-    p <- vapply(model_sets, function(cv) fmt_p(trend_p(datasets[[d]]$dat, o, cv)), character(1))
-    data.frame(section = datasets[[d]]$section, outcome = outcomes[[o]],
+    p <- vapply(model_sets,
+                function(cv) fmt_p(trend_p(data_sets[[d]]$dat, o, cv)),
+                character(1))
+    data.frame(section = data_sets[[d]]$section, outcome = outcomes[[o]],
                t(p), row.names = NULL)
   }))
 }))
@@ -888,7 +892,7 @@ add_trend_rows <- function(display, outcome_label) {
     row[1, setdiff(names(row), "section")] <- ""
     row$category <- "P for trend"
     r <- tr[tr$section == s, ]
-    for (m in c("Crude", "Model1", "Model2", "Model3", "Model4")) row[[m]] <- r[[m]]
+    for (m in c("Model1", "Model2", "Model3")) row[[m]] <- r[[m]]
     rbind(d, row)
   }))
 }
