@@ -21,16 +21,30 @@ dir.create("output", recursive = TRUE, showWarnings = FALSE)
 indoor_labels  <- c("Total darkness", "Almost dark", "Tenuous", "Bright")
 outdoor_labels <- c("Lowest tertile", "Middle tertile", "Highest tertile")
 
-demographic_covariates <- c("age_years", "sex", "centre",
-                            "education", "socioeconomic_score")
-lifestyle_covariates   <- c(demographic_covariates,
-                            "smoking_status", "physical_activity")
-environmental_covariates <- c(lifestyle_covariates, "uvi")
+demographic_covariates <- c(
+  "age_years", "sex", "centre", "education"
+)
+
+lifestyle_covariates <- c(
+  demographic_covariates,
+  "smoking_status",
+  "score_WCRF_dietary_nobmi",
+  "uvi"
+)
+
+sleep_covariates <- c(
+  "simplified_healthy_sleep_score"
+)
+
+model3_covariates <- c(
+  lifestyle_covariates,
+  sleep_covariates
+)
 
 main_model_sets <- list(
   Model1 = demographic_covariates,
   Model2 = lifestyle_covariates,
-  Model3 = environmental_covariates
+  Model3 = model3_covariates
 )
 
 # ---------------- helpers ----------------
@@ -80,7 +94,7 @@ print(tapply(outdoor_dat$ms_gr_longest_num,
 # ---------------- data preparation ----------------
 prepare_table2_data <- function(dat, exposure_variable, exposure_labels) {
   required <- unique(c("participant_id", "obesity_status", "diabetes_binary",
-                       environmental_covariates, exposure_variable))
+                       model3_covariates, exposure_variable))
   missing_vars <- setdiff(required, names(dat))
   if (length(missing_vars) > 0)
     stop("Required variables not found: ",
@@ -88,8 +102,19 @@ prepare_table2_data <- function(dat, exposure_variable, exposure_labels) {
   if (anyNA(dat$participant_id) || anyDuplicated(dat$participant_id) > 0)
     stop("participant_id must be non-missing and unique.")
   
-  for (variable in setdiff(required, "participant_id"))
+  for (variable in setdiff(
+    required,
+    c("participant_id", "score_WCRF_dietary_nobmi", sleep_covariates)
+  )) {
     dat[[variable]] <- numeric_codes(dat[[variable]], variable)
+  }
+  
+  dat$score_WCRF_dietary_nobmi <- numeric_codes(
+    dat$score_WCRF_dietary_nobmi,
+    "score_WCRF_dietary_nobmi"
+  )
+  
+  dat$SHSS <- numeric_codes(dat$simplified_healthy_sleep_score, "simplified_healthy_sleep_score")
   
   check_codes(dat$obesity_status, c(0, 1), "obesity_status")
   check_codes(dat$diabetes_binary, c(0, 1), "diabetes_binary")
@@ -110,8 +135,7 @@ prepare_table2_data <- function(dat, exposure_variable, exposure_labels) {
                                     "Primary school",
                                     "Secondary school", "University")),
       socioeconomic_score = missing_category(socioeconomic_score),
-      smoking_status      = missing_category(smoking_status),
-      physical_activity   = missing_category(physical_activity)
+      smoking_status      = missing_category(smoking_status)
     )
 }
 
@@ -211,7 +235,7 @@ count_outcomes <- function(dat, outcome, exposure_labels) {
 # P for trend: category number (1..k) as one numeric term, same
 # shared sample as Models 1-3
 trend_p <- function(dat, outcome, covariates) {
-  s <- make_analysis_sample(dat, outcome, environmental_covariates)
+  s <- make_analysis_sample(dat, outcome, model3_covariates)
   s$exposure_num <- as.numeric(s$exposure)
   vary <- covariates[vapply(s[covariates],
                             function(x) length(unique(x)) > 1, logical(1))]
@@ -222,7 +246,7 @@ trend_p <- function(dat, outcome, covariates) {
 
 run_analysis <- function(dat, outcome, outcome_label,
                          exposure_labels, section) {
-  main_sample <- make_analysis_sample(dat, outcome, environmental_covariates)
+  main_sample <- make_analysis_sample(dat, outcome, model3_covariates)
   
   models <- lapply(main_model_sets, function(cv)
     fit_model(main_sample, outcome, cv, exposure_labels[1]))
@@ -319,17 +343,18 @@ make_word_table <- function(dat) {
   section_rows <- which(body$category %in% sections)
   
   notes <- c(
-    "Model 1: ALAN + age, sex, centre, education and SES.",
-    "Model 2: Model 1 + smoking and physical activity.",
-    "Model 3: Model 2 + continuous UVI.",
+    "Model 1: ALAN + age, sex, centre and education.",
+    "Model 2: Model 1 + smoking, WCRF score without the",
+          "BMI/body-fatness component, and continuous UVI.",
+    "Model 3: Model 2 + SHSS.",
     paste("Outdoor ALAN is categorised into tertiles of continuous",
           "green-red MSI at the longest residence (lowest tertile = reference)."),
     paste("Counts describe Models 1 through 3, which use identical",
           "participants within each ALAN section."),
     paste("Percentages are within each ALAN category and analysis sample.",
           "Cases and non-cases sum to 100% apart from rounding."),
-    paste("Missing SES, smoking and physical activity are retained as",
-          "separate categories. Other required missing values are excluded."),
+    paste("Missing smoking and sleep variables are retained as separate",
+          "categories. Other required missing values are excluded."),
     paste("P for trend: the ordered category number was entered as one",
           "numeric term (categories assumed equally spaced)."),
     "OR = odds ratio; CI = Wald 95% confidence interval; ref = reference.",
