@@ -62,6 +62,30 @@ overlap_alan <- intersect(
 alan_variables_clean <- alan_variables %>%
   select(-any_of(overlap_alan))
 
+# ---- WCRF score components ----
+
+wcrf_variables <- read_dta_checked(
+  "data/raw/wcrf_score_nov2017.dta"
+)
+
+wcrf_variables_clean <- wcrf_variables %>%
+  select(
+    id_study,
+    bd_dieta,
+    score_bmi2_v2,
+    score_AF1,
+    score_ED,
+    score_sugardrinks,
+    score_weightgain,
+    score_vegnonstar1frunozu,
+    score_fiber,
+    score_plantfoods,
+    score_redprocmeat,
+    score_alcoholA
+  )
+
+stopifnot(!anyDuplicated(wcrf_variables_clean$id_study))
+
 family_history_raw <- read_dta_checked(
   "data/raw/family_history_variables.dta"
 )
@@ -88,10 +112,59 @@ family_history <- family_history_raw %>%
 master <- base_cohort %>%
   left_join(sleep_variables_clean, by = "id_study") %>%
   left_join(alan_variables_clean, by = "id_study") %>%
-  left_join(family_history, by = "id_study")
+  left_join(family_history, by = "id_study") %>%
+  left_join(wcrf_variables_clean, by = "id_study")
 
 stopifnot(nrow(master) == nrow(base_cohort))
 stopifnot(!anyDuplicated(master$id_study))
+
+# ---- Derive WCRF dietary score without BMI ----
+
+master <- master %>%
+  mutate(
+    score_WCRF_dietary_nobmi = rowSums(
+      across(c(
+        score_AF1,
+        score_weightgain,
+        score_plantfoods,
+        score_redprocmeat,
+        score_alcoholA
+      )),
+      na.rm = FALSE
+    )
+  )
+
+# ---- Validate WCRF scores ----
+
+wcrf_validation <- master %>%
+  filter(bd_dieta == 1) %>%
+  mutate(
+    score_WCRF_simple_check = rowSums(
+      across(c(
+        score_bmi2_v2,
+        score_AF1,
+        score_weightgain,
+        score_plantfoods,
+        score_redprocmeat,
+        score_alcoholA
+      )),
+      na.rm = FALSE
+    ),
+    diff_original = score_WCRF_simple - score_WCRF_simple_check,
+    diff_nobmi = score_WCRF_dietary_nobmi -
+      (score_WCRF_simple - score_bmi2_v2)
+  )
+
+wcrf_validation %>%
+  summarise(
+    n_with_diet_data = n(),
+    n_original_both = sum(!is.na(diff_original)),
+    n_original_exact = sum(abs(diff_original) < 1e-8, na.rm = TRUE),
+    max_abs_diff_original = max(abs(diff_original), na.rm = TRUE),
+    n_nobmi_both = sum(!is.na(diff_nobmi)),
+    n_nobmi_exact = sum(abs(diff_nobmi) < 1e-8, na.rm = TRUE),
+    max_abs_diff_nobmi = max(abs(diff_nobmi), na.rm = TRUE)
+  )
 
 # ============================================================
 # Build separate analysis datasets
@@ -137,6 +210,20 @@ required_vars <- c(
   "mets_act_10_2_total_rec",
   "gra_fruits", "gra_vegetables", "t_energy",
   
+  "bd_dieta",
+  "score_WCRF_simple",
+  "score_bmi2_v2",
+  "score_AF1",
+  "score_ED",
+  "score_sugardrinks",
+  "score_weightgain",
+  "score_vegnonstar1frunozu",
+  "score_fiber",
+  "score_plantfoods",
+  "score_redprocmeat",
+  "score_alcoholA",
+  "score_WCRF_dietary_nobmi",
+  
   "uvi_longest", "ndvi_500_longest",
   "msf", "msf_c3", "msf_c5",
   "indoorlight_lab",
@@ -163,7 +250,8 @@ derived_vars <- c(
   "sl_mean", "sleep_latency_w", "sleep_latency_f",
   "bed_time_new", "sjl_abs",
   "gra_fruits_group", "gra_vegetables_group",
-  "t_energy_group", "uvi_longest_group"
+  "t_energy_group", "uvi_longest_group",
+  "score_WCRF_dietary_nobmi"
 )
 
 final_vars <- unique(c(required_vars, derived_vars))
