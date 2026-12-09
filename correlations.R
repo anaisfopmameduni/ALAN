@@ -78,3 +78,63 @@ p <- ggplot(plot_df, aes(Var1, Var2, fill = rho)) +
 
 ggsave("output/light_correlation_heatmap.png", p, width = 9, height = 8, dpi = 300)
 p
+
+
+# matrix with only longest residence vars
+library(dplyr)
+library(ggplot2)
+library(reshape2)
+
+indoor_dat <- readRDS("data/cleaned_analysis_data_indoor.rds")
+
+longest_vars <- c(
+  "ms_bg_longest",
+  "ms_gr_longest",
+  "impaired_ms_gr_longest",
+  "melanopic_pigment_gr_longest",
+  "impaired_melanopic_pigment_gr_longest"
+)
+
+cor_data <- indoor_dat %>%
+  select(all_of(longest_vars)) %>%
+  mutate(across(everything(), as.numeric))
+
+cor_matrix <- cor(cor_data, use = "complete.obs", method = 'spearman')
+round(cor_matrix, 3)
+
+# Heatmap
+melted_cor <- melt(cor_matrix, na.rm = TRUE)
+
+ggplot(melted_cor, aes(Var2, Var1, fill = value)) +
+  geom_tile(color = "white") +
+  geom_text(aes(label = sprintf("%.2f", value)), size = 3) +
+  scale_fill_gradient2(
+    low = "blue", mid = "white", high = "red",
+    midpoint = 0, limits = c(-1, 1),
+    name = "Spearman rho"
+  ) +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1)) +
+  labs(
+    x = NULL, y = NULL,
+    title = "Correlations of outdoor ALAN measures at longest residence"
+  )
+
+ggsave(
+  "output/correlation_matrix_longest_residence.png",
+  width = 7, height = 6, dpi = 300
+)
+
+# Save numeric matrix
+write.csv(
+  round(cor_matrix, 3),
+  "output/correlation_matrix_longest_residence.csv",
+  row.names = TRUE
+)
+
+
+
+
+
+
+
