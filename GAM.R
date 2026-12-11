@@ -1,9 +1,10 @@
 # ============================================================
-# GAM: continuous outdoor ALAN (MSI) and obesity / diabetes
+# GAMs: continuous outdoor ALAN (longest residence) and
+# obesity / diabetes, for four exposures
 #
-# Model 3 covariates: age, sex, centre, education, SES,
-# smoking, physical activity, UVI.
-# Exposure: continuous ms_gr_longest, standardised (per SD).
+# Model 3 covariates (same as Table 2): age, sex, centre, education;
+# smoking, WCRF score without BMI component, continuous UVI; SHSS.
+# Each exposure standardised (per SD) within its analysis sample.
 # Reference for the curve: mean exposure (0 SD).
 # ============================================================
 
@@ -16,15 +17,38 @@ outdoor_dat <- readRDS("data/cleaned_analysis_data_outdoor.rds")
 dir.create("output", recursive = TRUE, showWarnings = FALSE)
 
 outcomes <- c(
-  obesity_status = "Obesity",
+  obesity_status  = "Obesity",
   diabetes_binary = "Diabetes"
 )
 
 covariates <- c(
   "age_years", "sex", "centre", "education",
-  "socioeconomic_score", "smoking_status",
-  "physical_activity", "uvi"
+  "smoking_status", "score_WCRF_dietary_nobmi", "uvi",
+  "simplified_healthy_sleep_score"
 )
+stopifnot(all(covariates %in% names(outdoor_dat)))
+
+# Exposures: label = candidate variable names (first one found is used)
+exposure_candidates <- list(
+  "MSI-GR"                 = c("ms_gr_longest"),
+  "MSI impact-GR"          = c("impaired_ms_gr_longest"),
+  "Visual light-GR"        = c("vlggr_longest"),
+  "Visual light impact-GR" = c("impvlggr_longest")
+)
+
+exposures <- c()
+for (lab in names(exposure_candidates)) {
+  found <- intersect(exposure_candidates[[lab]], names(outdoor_dat))
+  if (length(found) == 0) {
+    warning("Skipping '", lab, "': none of ",
+            paste(exposure_candidates[[lab]], collapse = ", "),
+            " found in outdoor_dat.")
+  } else {
+    exposures[found[1]] <- lab
+  }
+}
+stopifnot(length(exposures) > 0)
+print(exposures)
 
 # ------------------------------------------------------------
 # Prepare variables (same coding as Table 2)
@@ -47,7 +71,8 @@ dat <- outdoor_dat %>%
     diabetes_binary = to_num(diabetes_binary),
     age_years       = to_num(age_years),
     uvi             = to_num(uvi),
-    msi             = to_num(ms_gr_longest),
+    score_WCRF_dietary_nobmi       = to_num(score_WCRF_dietary_nobmi),
+    simplified_healthy_sleep_score = to_num(simplified_healthy_sleep_score),
     sex = factor(to_num(sex), levels = c(1, 2),
                  labels = c("Male", "Female")),
     centre = factor(to_num(centre)),
@@ -56,62 +81,32 @@ dat <- outdoor_dat %>%
       labels = c("Less than primary school", "Primary school",
                  "Secondary school", "University")
     ),
-    socioeconomic_score = missing_category(to_num(socioeconomic_score)),
-    smoking_status      = missing_category(to_num(smoking_status)),
-    physical_activity   = missing_category(to_num(physical_activity))
+    smoking_status = missing_category(to_num(smoking_status))
   )
 
 # ------------------------------------------------------------
-# Fit GAM and linear comparison for one outcome
+# Fit GAM and linear comparison for one outcome and exposure
 # ------------------------------------------------------------
 
-fit_gam <- function(dat, outcome) {
-  needed <- c(outcome, "msi", covariates)
-  d <- dat[complete.cases(dat[, needed]), ] %>% droplevels()
+fit_gam <- function(dat, outcome, exposure) {
+  d0 <- dat
+  d0$msi <- to_num(d0[[exposure]])
   
-  # Standardise within the analysis sample
-  msi_mean <- mean(d$msi)
-  msi_sd   <- sd(d$msi)
-  d$msi_sd <- (d$msi - msi_mean) / msi_sd
+  needed <- c(outcome, "msi", covariates)
+  d <- d0[complete.cases(d0[, needed]), ] %>% droplevels()
+  
+  d$msi_sd <- (d$msi - mean(d$msi)) / sd(d$msi)
   
   rhs <- paste(covariates, collapse = " + ")
-  
   f_gam <- as.formula(paste0(outcome, " ~ s(msi_sd, k = 5) + ", rhs))
   f_lin <- as.formula(paste0(outcome, " ~ msi_sd + ", rhs))
   
-  gam_fit <- gam(f_gam, data = d, family = binomial, method = "REML")
-  lin_fit <- gam(f_lin, data = d, family = binomial, method = "REML")
-  
-  list(data = d, gam = gam_fit, linear = lin_fit)
+  list(
+    data   = d,
+    gam    = gam(f_gam, data = d, family = binomial, method = "REML"),
+    linear = gam(f_lin, data = d, family = binomial, method = "REML")
+  )
 }
-
-results <- lapply(names(outcomes), function(o) fit_gam(dat, o))
-names(results) <- names(outcomes)
-
-# ------------------------------------------------------------
-# Summaries: smooth-term test, edf and linear vs GAM
-# ------------------------------------------------------------
-
-for (o in names(results)) {
-  cat("\n=========", outcomes[[o]], "=========\n")
-  cat("N =", nrow(results[[o]]$data), "\n")
-  
-  print(summary(results[[o]]$gam)$s.table)
-  # edf close to 1 suggests an approximately linear shape
-  
-  cat("\nLinear OR per 1 SD:\n")
-  b <- coef(results[[o]]$linear)["msi_sd"]
-  se <- sqrt(vcov(results[[o]]$linear)["msi_sd", "msi_sd"])
-  print(round(exp(c(OR = b, LCI = b - 1.96 * se, UCI = b + 1.96 * se)), 2))
-  cat("p =", signif(summary(results[[o]]$linear)$p.table["msi_sd", 4], 3), "\n")
-  
-  cat("\nNon-linearity: GAM vs linear (chi-squared test)\n")
-  print(anova(results[[o]]$linear, results[[o]]$gam, test = "Chisq"))
-}
-
-# ------------------------------------------------------------
-# OR curve relative to the mean (0 SD), other covariates fixed
-# ------------------------------------------------------------
 
 reference_row <- function(d) {
   ref <- d[1, covariates, drop = FALSE]
@@ -130,11 +125,8 @@ curve_data <- function(res, outcome_label) {
   d <- res$data
   ref <- reference_row(d)
   
-  grid_x <- seq(
-    quantile(d$msi_sd, 0.01),
-    quantile(d$msi_sd, 0.99),
-    length.out = 100
-  )
+  grid_x <- seq(quantile(d$msi_sd, 0.01), quantile(d$msi_sd, 0.99),
+                length.out = 100)
   
   newdata <- ref[rep(1, length(grid_x) + 1), , drop = FALSE]
   newdata$msi_sd <- c(0, grid_x)   # first row = reference (0 SD)
@@ -154,32 +146,71 @@ curve_data <- function(res, outcome_label) {
   )
 }
 
-curves <- bind_rows(lapply(names(results), function(o) {
-  curve_data(results[[o]], outcomes[[o]])
-}))
+# ------------------------------------------------------------
+# Run all exposures x outcomes
+# ------------------------------------------------------------
 
-rugs <- bind_rows(lapply(names(results), function(o) {
-  data.frame(outcome = outcomes[[o]], msi_sd = results[[o]]$data$msi_sd)
-}))
+summary_list <- list()
 
-p <- ggplot(curves, aes(msi_sd, OR)) +
-  geom_ribbon(aes(ymin = LCI, ymax = UCI), alpha = 0.2) +
-  geom_line(linewidth = 0.8) +
-  geom_hline(yintercept = 1, linetype = "dashed") +
-  geom_rug(data = rugs, aes(x = msi_sd), inherit.aes = FALSE,
-           alpha = 0.15, sides = "b") +
-  scale_y_log10() +
-  facet_wrap(~ outcome, scales = "free_y") +
-  labs(
-    x = "Outdoor ALAN (MSI, SD units; 0 = mean)",
-    y = "Odds ratio (95% CI), log scale",
-    title = "Exposure-response of outdoor ALAN (Model 3)"
-  ) +
-  theme_bw(base_family = "Arial")
+for (ex in names(exposures)) {
+  
+  results <- lapply(names(outcomes), function(o) fit_gam(dat, o, ex))
+  names(results) <- names(outcomes)
+  
+  cat("\n#############", exposures[[ex]], "(", ex, ") #############\n")
+  
+  for (o in names(results)) {
+    r <- results[[o]]
+    cat("\n=========", outcomes[[o]], "=========\n")
+    cat("N =", nrow(r$data), "\n")
+    print(summary(r$gam)$s.table)
+    
+    b  <- coef(r$linear)["msi_sd"]
+    se <- sqrt(vcov(r$linear)["msi_sd", "msi_sd"])
+    cmp <- anova(r$linear, r$gam, test = "Chisq")
+    print(cmp)
+    
+    summary_list[[paste(ex, o)]] <- data.frame(
+      exposure = exposures[[ex]],
+      variable = ex,
+      outcome  = outcomes[[o]],
+      N        = nrow(r$data),
+      edf      = summary(r$gam)$s.table[1, "edf"],
+      p_smooth = summary(r$gam)$s.table[1, "p-value"],
+      OR_per_SD = exp(b),
+      LCI       = exp(b - 1.96 * se),
+      UCI       = exp(b + 1.96 * se),
+      p_linear  = summary(r$linear)$p.table["msi_sd", 4],
+      p_nonlinearity = cmp[2, "Pr(>Chi)"]
+    )
+  }
+  
+  curves <- bind_rows(lapply(names(results), function(o) {
+    curve_data(results[[o]], outcomes[[o]])
+  }))
+  rugs <- bind_rows(lapply(names(results), function(o) {
+    data.frame(outcome = outcomes[[o]], msi_sd = results[[o]]$data$msi_sd)
+  }))
+  
+  p <- ggplot(curves, aes(msi_sd, OR)) +
+    geom_ribbon(aes(ymin = LCI, ymax = UCI), alpha = 0.2) +
+    geom_line(linewidth = 0.8) +
+    geom_hline(yintercept = 1, linetype = "dashed") +
+    geom_rug(data = rugs, aes(x = msi_sd), inherit.aes = FALSE,
+             alpha = 0.15, sides = "b") +
+    scale_y_log10() +
+    facet_wrap(~ outcome, scales = "free_y") +
+    labs(
+      x = paste0(exposures[[ex]], ", longest residence (SD units; 0 = mean)"),
+      y = "Odds ratio (95% CI), log scale",
+      title = paste("Outdoor ALAN (Model 3):", exposures[[ex]])
+    ) +
+    theme_bw(base_family = "Arial")
+  
+  ggsave(paste0("output/GAM_", ex, ".png"), p,
+         width = 9, height = 4.5, dpi = 300)
+}
 
-ggsave(
-  "output/GAM_outdoor_ALAN.png", p,
-  width = 9, height = 4.5, dpi = 300
-)
-
-p
+gam_summary <- bind_rows(summary_list)
+write.csv(gam_summary, "output/GAM_summary_all_exposures.csv", row.names = FALSE)
+gam_summary
