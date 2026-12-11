@@ -229,6 +229,7 @@ required_vars <- c(
   "indoorlight_lab",
   "msibg_current", "msibg_longest",
   "msigr_longest", "impmsigr_longest",
+  "vlggr_longest", "impvlggr_longest",
   "melgr_longest", "impmelgr_longest",
   
   "msw", "sdw", "sjlrel",
