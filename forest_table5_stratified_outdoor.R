@@ -71,7 +71,7 @@ forest_combined <- ggplot(d, aes(x = OR, y = ylab, colour = category)) +
   coord_cartesian(xlim = forest_xlim) +
   facet_grid(stratification ~ outcome, scales = "free_y", space = "free_y",
              switch = "y") +
-  labs(title = "Table 5: Outdoor ALAN (MSI-GR)",
+  labs(
        x = "Odds ratio (95% CI, log scale)", y = NULL,
        colour = paste0("Outdoor ALAN, MSI-GR (ref = ",
                        tolower(exposure_labels[1]), ")")) +
