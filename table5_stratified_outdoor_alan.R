@@ -1,19 +1,28 @@
 # ============================================================
-# Table 4: Outdoor ALAN stratified analyses
+# Table 5: Outdoor ALAN (MSI-GR, longest residence), Model 3
+# stratified by sex, chronotype and city
 #
 # Outcomes: obesity and diabetes, analysed separately
-# Stratification: sex, chronotype, and Barcelona vs Madrid
 #
-# Model 3:
-# age, sex, centre, education, SES, smoking,
-# physical activity and continuous UVI.
+# Exposure: ms_gr_longest (continuous) cut into tertiles over the
+# full outdoor sample, as in Table 2 (lowest tertile = reference).
+#
+# Model 3 (as in Table 2):
+# age, sex, centre, education, smoking, WCRF score (no BMI component),
+# continuous UVI and SHSS.
 #
 # Sex is omitted within sex strata.
 # Centre is omitted within city strata.
-# Chronotype is not added as an adjustment variable.
+# Chronotype is used for stratification, not added as a covariate.
 #
-# P interaction: likelihood-ratio test of exposure x stratifier,
-# Model 3 covariates, same parent sample as the stratified models.
+# P interaction (LRT of exposure x stratifier) is computed and saved
+# to CSV, but not shown in the table; it is summarised in a note.
+#
+# Outputs:
+#   output/Table5_stratified_outdoor_ALAN.docx
+#   output/table5_outdoor_numeric_results.csv
+#   output/table5_outdoor_interaction_tests.csv
+# The forest plot is produced by forest_table5_outdoor_alan.R
 # ============================================================
 
 library(dplyr)
@@ -26,12 +35,14 @@ outdoor_dat <- readRDS("data/cleaned_analysis_data_outdoor.rds")
 
 dir.create("output", recursive = TRUE, showWarnings = FALSE)
 
-exposure_labels <- c("Very low level", "Low level", "Intermediate level",
-                     "High level", "Very high level")
+# ---------------- settings ----------------
+n_groups_outdoor <- 3
+exposure_labels  <- c("Lowest tertile", "Middle tertile", "Highest tertile")
+stopifnot(length(exposure_labels) == n_groups_outdoor)
 
 model3_covariates <- c(
-  "age_years", "sex", "centre", "education", "socioeconomic_score",
-  "smoking_status", "physical_activity", "uvi"
+  "age_years", "sex", "centre", "education", "smoking_status",
+  "score_WCRF_dietary_nobmi", "uvi", "simplified_healthy_sleep_score"
 )
 
 outcomes <- c(obesity_status = "Obesity", diabetes_binary = "Diabetes")
@@ -65,6 +76,19 @@ missing_category <- function(x) {
   factor(x, levels = c(sort(setdiff(unique(x), "Missing")), "Missing"))
 }
 
+# Tie-safe groups: values equal to a cut-point go to the lower group
+make_groups <- function(x, n) {
+  q <- quantile(x, probs = seq(0, 1, length.out = n + 1)[2:n],
+                na.rm = TRUE, type = 7)
+  brks <- c(-Inf, q, Inf)
+  if (anyDuplicated(brks))
+    stop("Cut-points are tied; fewer than ", n, " groups possible.")
+  out <- rep(NA_integer_, length(x))
+  ok <- !is.na(x)
+  out[ok] <- cut(x[ok], breaks = brks, labels = FALSE, right = TRUE)
+  list(group = out, cuts = unname(q))
+}
+
 identify_city <- function(x) {
   if (inherits(x, "haven_labelled")) x <- haven::as_factor(x, levels = "default")
   x <- trimws(tolower(as.character(x)))
@@ -88,7 +112,7 @@ identify_city <- function(x) {
 # ------------------------------------------------------------
 
 required <- unique(c("participant_id", names(outcomes), model3_covariates,
-                     "chronotype_3", "area", "ms_gr_longest_group"))
+                     "chronotype_3", "area", "ms_gr_longest"))
 
 missing_vars <- setdiff(required, names(outdoor_dat))
 if (length(missing_vars) > 0)
@@ -104,24 +128,31 @@ numeric_vars <- setdiff(required, c("participant_id", "area"))
 for (variable in numeric_vars)
   outdoor_dat[[variable]] <- numeric_codes(outdoor_dat[[variable]], variable)
 
+# Tertiles over the full outdoor sample (as in Table 2)
+grp <- make_groups(outdoor_dat$ms_gr_longest, n_groups_outdoor)
+outdoor_dat$exposure_code <- grp$group
+cut_text <- paste(formatC(grp$cuts, digits = 3, format = "g"), collapse = ", ")
+cat("\n==== ms_gr_longest groups ====\n")
+print(table(outdoor_dat$exposure_code, useNA = "ifany"))
+print(tapply(outdoor_dat$ms_gr_longest, outdoor_dat$exposure_code, range))
+
 check_codes(outdoor_dat$obesity_status, c(0, 1), "obesity_status")
 check_codes(outdoor_dat$diabetes_binary, c(0, 1), "diabetes_binary")
 check_codes(outdoor_dat$sex, c(1, 2), "sex")
 check_codes(outdoor_dat$education, 1:4, "education")
 check_codes(outdoor_dat$chronotype_3, 1:3, "chronotype_3")
-check_codes(outdoor_dat$ms_gr_longest_group, 1:5, "ms_gr_longest_group")
+check_codes(outdoor_dat$exposure_code, seq_along(exposure_labels), "exposure_code")
 
 outdoor_model_dat <- outdoor_dat %>%
   mutate(
-    exposure = factor(ms_gr_longest_group, levels = 1:5, labels = exposure_labels),
+    exposure = factor(exposure_code, levels = seq_along(exposure_labels),
+                      labels = exposure_labels),
     sex = factor(sex, levels = c(1, 2), labels = c("Male", "Female")),
     centre = factor(centre),
     education = factor(education, levels = 1:4,
                        labels = c("Less than primary school", "Primary school",
                                   "Secondary school", "University")),
-    socioeconomic_score = missing_category(socioeconomic_score),
-    smoking_status      = missing_category(smoking_status),
-    physical_activity   = missing_category(physical_activity),
+    smoking_status = missing_category(smoking_status),
     chronotype = factor(chronotype_3, levels = 1:3,
                         labels = c("Morning", "Intermediate", "Evening"))
   )
@@ -215,17 +246,17 @@ extract_results <- function(model, dat, outcome) {
 }
 
 # ------------------------------------------------------------
-# Run outdoor subgroup models
+# Run stratified analyses
 # ------------------------------------------------------------
 
-outdoor_stratified_analyses <- list()
+table5_analyses <- list()
 
 for (outcome in names(outcomes)) {
   required_model <- c(outcome, "exposure", model3_covariates)
   
   parent_sample <- outdoor_model_dat[
-    complete.cases(outdoor_model_dat[, required_model, drop = FALSE]),
-    , drop = FALSE
+    complete.cases(outdoor_model_dat[, required_model, drop = FALSE]), ,
+    drop = FALSE
   ]
   
   for (stratification in names(stratifications)) {
@@ -257,7 +288,7 @@ for (outcome in names(outcomes)) {
       
       key <- paste(outcome, stratification, subgroup, sep = "_")
       
-      outdoor_stratified_analyses[[key]] <- list(
+      table5_analyses[[key]] <- list(
         model = model,
         participant_ids = subgroup_dat$participant_id,
         results = results,
@@ -275,16 +306,17 @@ for (outcome in names(outcomes)) {
   }
 }
 
-outdoor_stratified_results <- bind_rows(
-  lapply(outdoor_stratified_analyses, function(x) x$results))
+table5_numeric_results <- bind_rows(lapply(table5_analyses, function(x) x$results))
+table5_sample_sizes    <- bind_rows(lapply(table5_analyses, function(x) x$sample_sizes))
 
-outdoor_stratified_sample_sizes <- bind_rows(
-  lapply(outdoor_stratified_analyses, function(x) x$sample_sizes))
+print(table5_sample_sizes, row.names = FALSE)
 
-print(outdoor_stratified_sample_sizes, row.names = FALSE)
+write.csv(table5_numeric_results, "output/table5_outdoor_numeric_results.csv",
+          row.names = FALSE)
 
 # ------------------------------------------------------------
 # Interaction tests: exposure x stratifier (likelihood-ratio test)
+# Computed for the note; not shown as table columns.
 # ------------------------------------------------------------
 
 test_interaction <- function(dat, outcome, specification) {
@@ -314,10 +346,29 @@ interaction_tests <- bind_rows(lapply(names(outcomes), function(outcome) {
   mutate(p_fmt = ifelse(p_LRT < 0.001, "<0.001", sprintf("%.3f", p_LRT)))
 
 print(interaction_tests)
+
+write.csv(interaction_tests, "output/table5_outdoor_interaction_tests.csv",
+          row.names = FALSE)
+
 any_significant <- any(interaction_tests$p_LRT < 0.05, na.rm = TRUE)
+if (any_significant)
+  warning("At least one interaction P < 0.05: the 'no significant ",
+          "interaction' note is replaced by a placeholder. Revise the text.")
+
+min_p <- min(interaction_tests$p_LRT, na.rm = TRUE)
+
+interaction_note <- if (!any_significant) {
+  sprintf(paste("Likelihood-ratio tests of exposure x stratifier (Model 3",
+                "covariates) showed no statistically significant interaction",
+                "for sex, chronotype or city, for either outcome",
+                "(all P >= %.3f); P values are therefore not shown."),
+          floor(min_p * 1000) / 1000)
+} else {
+  "REVISE: at least one interaction P value was < 0.05; see interaction CSV."
+}
 
 # ------------------------------------------------------------
-# Format display data
+# Build display table (no P interaction columns)
 # ------------------------------------------------------------
 
 format_estimate <- function(or, lci, uci, reference) {
@@ -328,7 +379,7 @@ format_estimate <- function(or, lci, uci, reference) {
   result
 }
 
-display_results <- outdoor_stratified_results %>%
+display_results <- table5_numeric_results %>%
   mutate(estimate = format_estimate(OR, LCI, UCI,
                                     category == exposure_labels[1])) %>%
   select(stratification, subgroup, category, outcome, model_N, estimate) %>%
@@ -336,78 +387,76 @@ display_results <- outdoor_stratified_results %>%
               names_glue = "{outcome}_{.value}")
 
 display_order <- bind_rows(lapply(names(stratifications), function(s) {
-  tidyr::expand_grid(stratification = s,
-                     subgroup = stratifications[[s]]$levels,
-                     category = exposure_labels)
+  expand_grid(stratification = s,
+              subgroup = stratifications[[s]]$levels,
+              category = exposure_labels)
 }))
 
-p_wide <- interaction_tests %>%
-  select(stratification, outcome, p_fmt) %>%
-  pivot_wider(names_from = outcome, values_from = p_fmt,
-              names_glue = "{outcome}_p_int")
-
-outdoor_stratified_display <- display_order %>%
+table5_display <- display_order %>%
   left_join(display_results, by = c("stratification", "subgroup", "category")) %>%
-  group_by(stratification) %>%
-  mutate(first_row = row_number() == 1) %>%
-  ungroup() %>%
-  left_join(p_wide, by = "stratification") %>%
-  mutate(Obesity_p_int  = ifelse(first_row, Obesity_p_int, ""),
-         Diabetes_p_int = ifelse(first_row, Diabetes_p_int, "")) %>%
   select(stratification, subgroup, category,
-         Obesity_model_N, Obesity_estimate, Obesity_p_int,
-         Diabetes_model_N, Diabetes_estimate, Diabetes_p_int)
+         Obesity_model_N, Obesity_estimate,
+         Diabetes_model_N, Diabetes_estimate)
 
-# ------------------------------------------------------------
-# Format Word table
-# ------------------------------------------------------------
+thin <- fp_border(color = "black", width = 0.75)
 
-table4_outdoor <- flextable(outdoor_stratified_display) %>%
+table5_outdoor <- flextable(table5_display) %>%
   set_header_labels(
     stratification = "Stratified by",
     subgroup = "Subgroup",
-    category = "Outdoor ALAN",
+    category = "Outdoor ALAN (MSI-GR)",
     Obesity_model_N = "N",
     Obesity_estimate = "OR (95% CI)",
-    Obesity_p_int = "P interaction",
     Diabetes_model_N = "N",
-    Diabetes_estimate = "OR (95% CI)",
-    Diabetes_p_int = "P interaction"
+    Diabetes_estimate = "OR (95% CI)"
   ) %>%
   add_header_row(values = c("", "Obesity", "Diabetes"),
-                 colwidths = c(3, 3, 3)) %>%
+                 colwidths = c(3, 2, 2)) %>%
   merge_v(j = c("stratification", "subgroup")) %>%
-  theme_booktabs() %>%
+  border_remove() %>%
   font(fontname = "Arial", part = "all") %>%
-  fontsize(size = 9, part = "all") %>%
+  fontsize(size = 7.5, part = "all") %>%
+  bg(bg = "#D9D9D9", part = "header") %>%
   bold(part = "header") %>%
-  align(j = 1:3, align = "left", part = "all") %>%
-  align(j = 4:9, align = "center", part = "all") %>%
+  align(align = "center", part = "header") %>%
+  align(j = 1:3, align = "left", part = "header") %>%
+  hline_top(border = thin, part = "header") %>%
+  hline_bottom(border = thin, part = "header") %>%
+  align(j = 1:3, align = "left", part = "body") %>%
+  align(j = 4:7, align = "center", part = "body") %>%
   valign(valign = "top", part = "body") %>%
-  padding(padding = 4, part = "all") %>%
+  bg(j = "stratification", bg = "#EEEEEE", part = "body") %>%
+  bold(j = "stratification", part = "body") %>%
+  hline(i = which(table5_display$stratification !=
+                    dplyr::lead(table5_display$stratification, default = "")),
+        border = thin, part = "body") %>%
+  hline_bottom(border = thin, part = "body") %>%
+  padding(padding = 3, part = "all") %>%
   add_footer_lines(values = c(
-    paste("Model 3: adjusted for age, sex, centre, education,",
-          "SES, smoking, physical activity and continuous UVI."),
+    paste("Model 3: age, sex, centre, education, smoking, WCRF score",
+          "(without the BMI/body-fatness component), continuous UVI and SHSS."),
     paste("Sex is omitted in sex-stratified models;",
           "centre is omitted in city-stratified models.",
           "Other constant covariates, if any, are omitted with a warning."),
-    paste("Sex, chronotype and city are separate stratifications,",
-          "not a joint cross-classification."),
-    "All analyses use the outdoor dataset (Barcelona and Madrid).",
-    paste("Samples are outcome-specific. Missing SES, smoking and",
-          "physical activity are retained as separate categories."),
+    paste("Sex, chronotype and city are analysed as separate",
+          "stratifications, not jointly."),
+    paste0("Outdoor ALAN is MSI-GR at the longest residence, categorised into ",
+           n_groups_outdoor, " groups of the continuous measure over the full ",
+           "outdoor sample (lowest group = reference). Cut-points: ",
+           cut_text, "."),
+    paste("Samples are outcome-specific and match Table 2 Model 3.",
+          "Missing smoking is retained as a separate category; other required",
+          "missing values (including WCRF and sleep score) are excluded."),
     paste("Participants missing chronotype are excluded only from",
-          "chronotype-stratified analyses."),
-    paste("N = total participants in each subgroup model, repeated across",
-          "ALAN categories; OR = odds ratio;",
-          "CI = Wald 95% confidence interval; ref = reference."),
-    paste("P interaction: likelihood-ratio test of exposure x stratifier",
-          "in the Model 3 sample (exposure, stratifier and covariates as",
-          "main effects).",
-          if (any_significant) "" else
-            "No statistically significant interaction was observed (all P > 0.05).")
+          "chronotype-stratified analyses.",
+          "City strata are restricted to Barcelona or Madrid."),
+    paste0("N = total participants in each subgroup model (repeated across ",
+           "ALAN categories); OR = odds ratio; CI = Wald 95% confidence ",
+           "interval; ref = reference (", tolower(exposure_labels[1]), ")."),
+    interaction_note
   )) %>%
-  fontsize(size = 8, part = "footer") %>%
+  font(fontname = "Arial", part = "footer") %>%
+  fontsize(size = 7, part = "footer") %>%
   align(align = "left", part = "footer") %>%
   autofit() %>%
   set_table_properties(layout = "autofit", width = 1)
@@ -428,14 +477,11 @@ word_doc <- officer::body_set_default_section(word_doc, landscape_section)
 
 word_doc <- officer::body_add_par(
   word_doc,
-  paste("Table 4. Associations of outdoor ALAN with obesity",
-        "and diabetes, stratified by sex, chronotype and city (Model 3)."),
+  paste("Table 5. Associations of outdoor ALAN (MSI-GR) with obesity and",
+        "diabetes, stratified by sex, chronotype and city (Model 3)."),
   style = "Normal")
-word_doc <- flextable::body_add_flextable(word_doc, value = table4_outdoor)
+word_doc <- flextable::body_add_flextable(word_doc, value = table5_outdoor)
 
-print(word_doc, target = "output/Table4_outdoor_ALAN_stratified.docx")
+print(word_doc, target = "output/Table5_stratified_outdoor_ALAN.docx")
 
-write.csv(interaction_tests, "output/table4_interaction_tests.csv",
-          row.names = FALSE)
-
-table4_outdoor
+table5_outdoor
