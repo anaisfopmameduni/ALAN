@@ -20,8 +20,8 @@ sub_levels      <- c("Male", "Female",
                      "Morning", "Intermediate", "Evening",
                      "Barcelona", "Madrid")
 
-forest_xlim    <- c(0.4, 8)
-forest_breaks  <- c(0.5, 1, 2, 4, 8)
+forest_xlim   <- c(0.25, 16)
+forest_breaks <- c(0.25, 0.5, 1, 2, 4, 8, 16)
 forest_colours <- c("#08519C", "#9ECAE1")
 
 stopifnot(all(results$category %in% exposure_labels),
