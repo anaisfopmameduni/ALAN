@@ -255,6 +255,7 @@ table_labels <- list(
   education ~ "Highest education",
   socioeconomic_score ~ "Socioeconomic score",
   uvi ~ "UVI, mean (SD)",
+  simplified_healthy_sleep_score ~ "Simplified healthy sleep score (SHSS), mean (SD)",
   bmi_who ~ "BMI (kg/m²)",
   smoking_status ~ "Smoking",
   physical_activity ~ "Physical activity",
@@ -273,6 +274,7 @@ table1_indoor <- indoor_table_dat %>%
     education,
     socioeconomic_score,
     uvi,
+    simplified_healthy_sleep_score,
     bmi_who,
     smoking_status,
     physical_activity,
@@ -292,7 +294,7 @@ table1_indoor <- indoor_table_dat %>%
     ),
     type = list(
       all_of(categorical_vars) ~ "categorical",
-      c(age_years, uvi) ~ "continuous"
+      c(age_years, uvi, simplified_healthy_sleep_score) ~ "continuous"
     ),
     percent = "column",
     missing = "always",
@@ -321,6 +323,7 @@ table1_outdoor <- outdoor_table_dat %>%
     education,
     socioeconomic_score,
     uvi,
+    simplified_healthy_sleep_score,
     bmi_who,
     smoking_status,
     physical_activity,
@@ -340,7 +343,7 @@ table1_outdoor <- outdoor_table_dat %>%
     ),
     type = list(
       all_of(categorical_vars) ~ "categorical",
-      c(age_years, uvi) ~ "continuous"
+      c(age_years, uvi, simplified_healthy_sleep_score) ~ "continuous"
     ),
     percent = "column",
     missing = "always",
@@ -446,31 +449,60 @@ library(officer)
 dir.create("output", showWarnings = FALSE, recursive = TRUE)
 
 export_table1 <- function(table, path) {
-  table %>%
-    as_flex_table() %>%
-    flextable::fontsize(size = 8, part = "all") %>%
+  
+  ft <- gtsummary::as_flex_table(table)
+  
+  # Identify variable heading rows: rows with no statistics at all
+  ds        <- ft$body$dataset
+  stat_cols <- grep("^stat_", names(ds), value = TRUE)
+  has_stat  <- Reduce(`|`, lapply(stat_cols, function(cn) {
+    v <- as.character(ds[[cn]])
+    !is.na(v) & v != ""
+  }))
+  heading_rows <- which(!has_stat)
+  n_cols <- length(ft$col_keys)
+  
+  border_line <- officer::fp_border(color = "black", width = 1)
+  
+  ft <- ft %>%
     flextable::font(fontname = "Arial", part = "all") %>%
+    flextable::fontsize(size = 7.5, part = "all") %>%
+    flextable::bold(part = "header") %>%
+    flextable::bg(bg = "#D9D9D9", part = "header") %>%
+    flextable::bg(i = heading_rows, bg = "#EEEEEE", part = "body") %>%
+    flextable::bold(i = heading_rows, part = "body") %>%
+    flextable::align(j = 2:n_cols, align = "center", part = "all") %>%
+    flextable::align(j = 1, align = "left", part = "all") %>%
+    flextable::valign(valign = "center", part = "all") %>%
+    flextable::hline_top(border = border_line, part = "header") %>%
+    flextable::hline_bottom(border = border_line, part = "header") %>%
+    flextable::hline_bottom(border = border_line, part = "body") %>%
+    flextable::add_footer_lines(values = c(
+      paste("Continuous variables are shown as mean (SD) and categorical",
+            "variables as n (%)."),
+      paste("Percentages are column percentages and include missing values",
+            "in the denominator."),
+      paste("UVI = ultraviolet index; SHSS = simplified healthy sleep score;",
+            "ALAN = artificial light at night.")
+    )) %>%
+    flextable::fontsize(size = 7, part = "footer") %>%
+    flextable::align(align = "left", part = "footer") %>%
+    flextable::padding(padding = 3, part = "all") %>%
     flextable::autofit() %>%
-    flextable::set_table_properties(
-      layout = "autofit",
-      width = 1
-    ) %>%
-    flextable::save_as_docx(
-      path = path,
-      pr_section = officer::prop_section(
-        page_size = officer::page_size(
-          orient = "landscape",
-          width = 8.3,
-          height = 11.7
-        ),
-        page_margins = officer::page_mar(
-          top = 0.5,
-          bottom = 0.5,
-          left = 0.5,
-          right = 0.5
-        )
+    flextable::set_table_properties(layout = "autofit", width = 1)
+  
+  flextable::save_as_docx(
+    ft,
+    path = path,
+    pr_section = officer::prop_section(
+      page_size = officer::page_size(
+        orient = "landscape", width = 8.3, height = 11.7
+      ),
+      page_margins = officer::page_mar(
+        top = 0.5, bottom = 0.5, left = 0.5, right = 0.5
       )
     )
+  )
 }
 
 export_table1(
