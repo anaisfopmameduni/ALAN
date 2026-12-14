@@ -53,8 +53,7 @@ main_model_sets <- list(
   Model3 = model3_covariates
 )
 
-outcomes <- c(obesity_status = "Obesity", diabetes_binary = "Diabetes")
-
+stopifnot(exists("outcomes"), exists("table_no"))
 # ---------------- helpers ----------------
 numeric_codes <- function(x, variable) {
   if (inherits(x, "haven_labelled")) x <- haven::zap_labels(x)
@@ -307,9 +306,10 @@ numeric_results <- bind_rows(lapply(analyses, `[[`, "results"))
 model_sample_sizes <- bind_rows(lapply(analyses, `[[`, "model_counts"))
 print(as.data.frame(model_sample_sizes), row.names = FALSE)
 
-write.csv(numeric_results, "output/table2_numeric_results.csv", row.names = FALSE)
-write.csv(model_sample_sizes, "output/table2_model_sample_sizes.csv",
-          row.names = FALSE)
+write.csv(numeric_results,
+          sprintf("output/table%d_numeric_results.csv", table_no), row.names = FALSE)
+write.csv(model_sample_sizes,
+          sprintf("output/table%d_model_sample_sizes.csv", table_no), row.names = FALSE)
 
 # ---------------- Word tables ----------------
 cut_text <- paste(vapply(names(outdoor_exposures), function(v) {
@@ -323,104 +323,9 @@ make_display_data <- function(outcome_label) {
   bind_rows(lapply(sel, `[[`, "display"))
 }
 
-make_word_table <- function(dat) {
-  empty <- function(label, type) {
-    data.frame(category = label, main_cases = "", main_noncases = "",
-               Model1 = "", Model2 = "", Model3 = "", type = type)
-  }
-  
-  rows <- list()
-  for (g in unique(dat$group)) {
-    rows[[length(rows) + 1]] <- empty(g, "group")
-    dg <- dat %>% filter(group == g)
-    for (s in unique(dg$section)) {
-      if (g == "Outdoor ALAN")
-        rows[[length(rows) + 1]] <- empty(s, "sub")
-      rows[[length(rows) + 1]] <- dg %>% filter(section == s) %>%
-        select(category, main_cases, main_noncases, Model1, Model2, Model3, type)
-    }
-  }
-  body <- bind_rows(rows)
-  group_rows <- which(body$type == "group")
-  sub_rows   <- which(body$type == "sub")
-  trend_rows <- which(body$category == "P for trend")
-  body <- body %>% select(-type)
-  
-  notes <- c(
-    "Model 1: ALAN + age, sex, centre and education.",
-    paste("Model 2: Model 1 + smoking, WCRF score without the",
-          "BMI/body-fatness component, and continuous UVI."),
-    "Model 3: Model 2 + SHSS.",
-    paste0("Outdoor ALAN is the exposure at the longest residence, categorised ",
-           "into ", n_groups_outdoor, " groups of the continuous measure ",
-           "(lowest group = reference). Cut-points: ", cut_text, "."),
-    paste("Counts describe Models 1 through 3, which use identical",
-          "participants within each ALAN exposure; the sample can differ",
-          "between exposures."),
-    paste("Percentages are within each ALAN category and analysis sample.",
-          "Cases and non-cases sum to 100% apart from rounding."),
-    paste("Missing smoking is retained as a separate category. Other required",
-          "missing values (including WCRF and sleep score) are excluded."),
-    paste("P for trend: the ordered category number was entered as one",
-          "numeric term (categories assumed equally spaced)."),
-    paste("Results for outdoor exposures other than MSI-GR are exploratory."),
-    "OR = odds ratio; CI = Wald 95% confidence interval; ref = reference."
-  )
-  
-  flextable(body) %>%
-    set_header_labels(category = "ALAN",
-                      main_cases = "Cases, n (%)",
-                      main_noncases = "Non-cases, n (%)",
-                      Model1 = "Model 1", Model2 = "Model 2",
-                      Model3 = "Model 3") %>%
-    add_header_row(values = c("", "Main sample", "OR (95% CI)"),
-                   colwidths = c(1, 2, 3)) %>%
-    theme_booktabs() %>%
-    font(fontname = "Arial", part = "all") %>%
-    fontsize(size = 7.5, part = "all") %>%
-    bold(part = "header") %>%
-    bold(i = group_rows, part = "body") %>%
-    bg(i = group_rows, bg = "#D9D9D9", part = "body") %>%
-    bold(i = sub_rows, part = "body") %>%
-    italic(i = sub_rows, part = "body") %>%
-    bg(i = sub_rows, bg = "#EEEEEE", part = "body") %>%
-    italic(i = trend_rows, part = "body") %>%
-    align(j = 2:ncol(body), align = "center", part = "all") %>%
-    align(j = "category", align = "left", part = "all") %>%
-    valign(valign = "center", part = "all") %>%
-    padding(padding = 3, part = "all") %>%
-    add_footer_lines(values = notes) %>%
-    fontsize(size = 7, part = "footer") %>%
-    align(align = "left", part = "footer") %>%
-    autofit() %>%
-    set_table_properties(layout = "autofit", width = 1)
-}
-
-table2_obesity  <- make_word_table(make_display_data("Obesity"))
-table2_diabetes <- make_word_table(make_display_data("Diabetes"))
-
 landscape_section <- officer::prop_section(
   page_size = officer::page_size(orient = "landscape",
                                  width = 8.27, height = 11.69),
   page_margins = officer::page_mar(top = 0.5, bottom = 0.5,
                                    left = 0.4, right = 0.4)
 )
-
-word_doc <- officer::read_docx()
-word_doc <- officer::body_set_default_section(word_doc, landscape_section)
-word_doc <- officer::body_add_par(
-  word_doc,
-  paste("Table 2A. Associations of indoor and outdoor ALAN",
-        "with obesity"), style = "Normal")
-word_doc <- flextable::body_add_flextable(word_doc, value = table2_obesity)
-word_doc <- officer::body_add_break(word_doc)
-word_doc <- officer::body_add_par(
-  word_doc,
-  paste("Table 2B. Associations of indoor and outdoor ALAN",
-        "with diabetes"), style = "Normal")
-word_doc <- flextable::body_add_flextable(word_doc, value = table2_diabetes)
-
-print(word_doc, target = "output/Table2_ALAN_obesity_and_diabetes.docx")
-
-table2_obesity
-table2_diabetes
