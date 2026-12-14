@@ -214,3 +214,54 @@ for (ex in names(exposures)) {
 gam_summary <- bind_rows(summary_list)
 write.csv(gam_summary, "output/GAM_summary_all_exposures.csv", row.names = FALSE)
 gam_summary
+
+# make summary table into word format
+library(dplyr)
+library(flextable)
+library(officer)
+
+gam <- read.csv("output/GAM_summary_all_exposures.csv")
+
+fmt_p <- function(p) ifelse(p < 0.001, "<0.001", sprintf("%.3f", p))
+
+tab <- gam %>%
+  mutate(
+    Exposure = factor(exposure,
+                      levels = c("MSI-GR", "MSI impact-GR",
+                                 "Visual light-GR", "Visual light impact-GR")),
+    Outcome  = factor(outcome, levels = c("Obesity", "Diabetes")),
+    `OR per SD (95% CI)` = sprintf("%.2f (%.2f\u2013%.2f)", OR_per_SD, LCI, UCI),
+    `P linear` = fmt_p(p_linear),
+    edf_txt = sprintf("%.2f", edf),
+    # edf ~1 means a straight line; the non-linearity test is not informative
+    `P non-linearity` = ifelse(edf < 1.05, "\u2013", fmt_p(p_nonlinearity))
+  ) %>%
+  arrange(Exposure, Outcome) %>%
+  transmute(
+    Exposure = as.character(Exposure),
+    Outcome  = as.character(Outcome),
+    N, EDF = edf_txt,
+    `OR per SD (95% CI)`, `P linear`, `P non-linearity`
+  )
+
+ft <- flextable(tab) %>%
+  merge_v(j = "Exposure") %>%
+  theme_booktabs() %>%
+  font(fontname = "Arial", part = "all") %>%
+  fontsize(size = 8, part = "all") %>%
+  bold(part = "header") %>%
+  align(j = 3:7, align = "center", part = "all") %>%
+  valign(j = 1, valign = "top") %>%
+  add_footer_lines(c(
+    "GAM, generalised additive model with a penalised smooth for continuous outdoor ALAN at the longest residence (k = 5, REML), standardised per SD; Model 3 covariates (age, sex, centre, education, smoking, WCRF score without BMI component, UVI, SHSS).",
+    "EDF, effective degrees of freedom (about 1 = linear). OR, odds ratio; CI, Wald 95% confidence interval.",
+    "P non-linearity: GAM vs linear model; shown as \u2013 when EDF is about 1 (curve linear, test not informative)."
+  )) %>%
+  fontsize(size = 7, part = "footer") %>%
+  autofit()
+
+doc <- read_docx() %>%
+  body_add_par("Table S1. Generalised additive models of outdoor ALAN and obesity or diabetes", style = "Normal") %>%
+  body_add_flextable(ft)
+
+print(doc, target = "output/Table_S1_GAM_summary.docx")
