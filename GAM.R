@@ -150,6 +150,9 @@ curve_data <- function(res, outcome_label) {
 # Run all exposures x outcomes
 # ------------------------------------------------------------
 
+curves_list <- list()
+rugs_list   <- list()
+
 summary_list <- list()
 
 for (ex in names(exposures)) {
@@ -185,31 +188,50 @@ for (ex in names(exposures)) {
     )
   }
   
-  curves <- bind_rows(lapply(names(results), function(o) {
+  curves_list[[ex]] <- bind_rows(lapply(names(results), function(o) {
     curve_data(results[[o]], outcomes[[o]])
-  }))
-  rugs <- bind_rows(lapply(names(results), function(o) {
+  })) %>% mutate(exposure = exposures[[ex]])
+  
+  rugs_list[[ex]] <- bind_rows(lapply(names(results), function(o) {
     data.frame(outcome = outcomes[[o]], msi_sd = results[[o]]$data$msi_sd)
-  }))
-  
-  p <- ggplot(curves, aes(msi_sd, OR)) +
-    geom_ribbon(aes(ymin = LCI, ymax = UCI), alpha = 0.2) +
-    geom_line(linewidth = 0.8) +
-    geom_hline(yintercept = 1, linetype = "dashed") +
-    geom_rug(data = rugs, aes(x = msi_sd), inherit.aes = FALSE,
-             alpha = 0.15, sides = "b") +
-    scale_y_log10() +
-    facet_wrap(~ outcome, scales = "free_y") +
-    labs(
-      x = paste0(exposures[[ex]], ", longest residence (SD units; 0 = mean)"),
-      y = "Odds ratio (95% CI), log scale",
-      title = paste("Outdoor ALAN (Model 3):", exposures[[ex]])
-    ) +
-    theme_bw(base_family = "Arial")
-  
-  ggsave(paste0("output/GAM_", ex, ".png"), p,
-         width = 9, height = 4.5, dpi = 300)
+  })) %>% mutate(exposure = exposures[[ex]])
 }
+
+
+exp_levels <- unname(exposures)
+
+all_curves <- bind_rows(curves_list) %>%
+  mutate(exposure = factor(exposure, levels = exp_levels),
+         outcome  = factor(outcome, levels = unname(outcomes)))
+all_rugs <- bind_rows(rugs_list) %>%
+  mutate(exposure = factor(exposure, levels = exp_levels),
+         outcome  = factor(outcome, levels = unname(outcomes)))
+
+p_grid <- ggplot(all_curves, aes(msi_sd, OR)) +
+  geom_ribbon(aes(ymin = LCI, ymax = UCI), alpha = 0.2) +
+  geom_line(linewidth = 0.8) +
+  geom_hline(yintercept = 1, linetype = "dashed") +
+  geom_rug(data = all_rugs, aes(x = msi_sd), inherit.aes = FALSE,
+           alpha = 0.15, sides = "b") +
+  scale_y_log10() +
+  facet_wrap(~ exposure + outcome, ncol = length(outcomes),
+             scales = "free", labeller = label_value) +
+  labs(
+    x = "Outdoor ALAN at longest residence (SD units; 0 = mean)",
+    y = "Odds ratio (95% CI), log scale",
+    title = "Outdoor ALAN (Model 3): GAM curves"
+  ) +
+  theme_bw(base_family = "Arial") +
+  theme(strip.background = element_rect(fill = "grey92"),
+        strip.text = element_text(face = "bold"))
+
+ggsave("output/GAM_all_exposures.png", p_grid,
+       width = 9, height = 2.8 * length(exposures) + 0.6, dpi = 300)
+ggsave("output/GAM_all_exposures.pdf", p_grid,
+       width = 9, height = 2.8 * length(exposures) + 0.6,
+       device = cairo_pdf)
+
+p_grid
 
 gam_summary <- bind_rows(summary_list)
 write.csv(gam_summary, "output/GAM_summary_all_exposures.csv", row.names = FALSE)
