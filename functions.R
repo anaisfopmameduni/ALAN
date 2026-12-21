@@ -498,3 +498,11 @@ build_model_dataset <- function(dat_final) {
       )
     )
 }
+
+build_mi_dataset <- function(dat_final) {
+  dat_final %>%
+    filter(
+      !is.na(age_years), !is.na(sex), !is.na(centre),
+      !is.na(education), !is.na(smoking_status)
+    )
+}

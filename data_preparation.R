@@ -261,38 +261,24 @@ final_vars <- unique(c(required_vars, derived_vars))
 indoor_final <- build_final_dataset(indoor_dat)
 outdoor_final <- build_final_dataset(outdoor_dat)
 
-# ============================================================
-# Complete-case modelling datasets
-# ============================================================
+indoor_mi  <- build_mi_dataset(indoor_final)
+outdoor_mi <- build_mi_dataset(outdoor_final)
 
-indoor_model <- build_model_dataset(indoor_final)
-outdoor_model <- build_model_dataset(outdoor_final)
+# check sizes and the variables to impute
+sapply(list(indoor = indoor_mi, outdoor = outdoor_mi), nrow)
+sapply(
+  indoor_mi[c("simplified_healthy_sleep_score", "score_WCRF_dietary_nobmi", "uvi")],
+  \(x) sum(is.na(x))
+)
+
+
 
 # ============================================================
 # Save datasets
 # ============================================================
 
-saveRDS(
-  master,
-  file = "data/master_analysis.rds"
-)
-
-saveRDS(
-  indoor_final,
-  file = "data/cleaned_analysis_data_indoor.rds"
-)
-
-saveRDS(
-  outdoor_final,
-  file = "data/cleaned_analysis_data_outdoor.rds"
-)
-
-saveRDS(
-  indoor_model,
-  file = "data/model_data_indoor.rds"
-)
-
-saveRDS(
-  outdoor_model,
-  file = "data/model_data_outdoor.rds"
-)
+saveRDS(master,       file = "data/master_analysis.rds")   # optional
+saveRDS(indoor_final,  file = "data/cleaned_analysis_data_indoor.rds")
+saveRDS(outdoor_final, file = "data/cleaned_analysis_data_outdoor.rds")
+saveRDS(indoor_mi,     file = "data/mi_input_indoor.rds")
+saveRDS(outdoor_mi,    file = "data/mi_input_outdoor.rds")
